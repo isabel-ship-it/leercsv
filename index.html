@@ -47,7 +47,7 @@
 
         <header class="text-center mb-8">
             <h1 class="text-3xl font-extrabold text-blue-700">Analizador y Exportador de Métricas de Meta</h1>
-            <p class="text-gray-500 mt-2">Procesa, filtra y exporta tus datos de publicaciones (CSV) asumiendo columnas estándar.</p>
+            <p class="text-gray-500 mt-2">Procesa, filtra y exporta tus datos de publicaciones (CSV) con detección flexible de columnas.</p>
         </header>
 
         <!-- Controles de Configuración -->
@@ -69,15 +69,16 @@
                 >
             </div>
             
+            <!-- Texto actualizado para reflejar la búsqueda flexible y el enfoque en las métricas -->
             <div class="p-3 mb-6 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-800">
-                <p class="font-semibold">Columnas Asumidas:</p>
-                <p>El sistema usará automáticamente las columnas: <span class="font-mono bg-blue-100 px-1 rounded">"Visualizaciones"</span>, <span class="font-mono bg-blue-100 px-1 rounded">"Alcance"</span>, <span class="font-mono bg-blue-100 px-1 rounded">"Descripción"</span> y <span class="font-mono bg-blue-100 px-1 rounded">"Fecha"</span>.</p>
+                <p class="font-semibold">Detección Flexible de Columnas:</p>
+                <p>El sistema busca automáticamente variaciones de <span class="font-mono bg-blue-100 px-1 rounded">Visualizaciones</span>, <span class="font-mono bg-blue-100 px-1 rounded">Alcance</span>, <span class="font-mono bg-blue-100 px-1 rounded">Título</span> y <span class="font-mono bg-blue-100 px-1 rounded">Descripción</span>.</p>
             </div>
 
             <!-- Palabra Clave -->
             <div class="mb-6">
                 <label for="keywords" class="block text-sm font-medium text-gray-700 mb-1">2. Palabras Clave para Filtrar (Separadas por Espacios)</label>
-                <input type="text" id="keywords" placeholder="Ej: producto nuevo, oferta descuento (las palabras se buscan individualmente)"
+                <input type="text" id="keywords" placeholder="Ej: producto nuevo (buscará en Título Y Descripción)"
                        class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm p-2.5 focus:border-blue-500 focus:ring-blue-500 transition duration-150">
             </div>
 
@@ -98,7 +99,7 @@
                 Resultados Filtrados y Ordenados
             </h2>
             
-            <div class="flex justify-between items-center mb-4">
+            <div class="flex justify-between items-center mb-4 flex-wrap gap-4">
                 <div id="total-summary" class="text-md font-semibold text-gray-700"></div>
 
                 <button id="export-button" class="flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-full shadow-lg text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition duration-150">
@@ -117,7 +118,7 @@
             <div class="bg-white rounded-lg shadow-2xl w-full max-w-sm p-6 transform transition-all">
                 <h3 id="modal-title" class="text-lg font-bold text-red-600 mb-4"></h3>
                 <p id="modal-body" class="text-sm text-gray-500 mb-6"></p>
-                <button onclick="document.getElementById('error-modal').classList.add('hidden')" class="w-full px-4 py-2 text-white bg-red-600 rounded-lg hover:bg-red-700 transition">Entendido</button>
+                <button onclick="closeModal()" class="w-full px-4 py-2 text-white bg-red-600 rounded-lg hover:bg-red-700 transition">Entendido</button>
             </div>
         </div>
 
@@ -126,17 +127,32 @@
     <script>
         // GLOBALS
         let filteredData = []; // Almacenará los datos limpios y filtrados para la tabla y la exportación.
-        const MESSAGE_CHAR_LIMIT = 70; // Límite de caracteres para la previsualización en la tabla (ACTUALIZADO A 70)
+        const MESSAGE_CHAR_LIMIT = 70; // Límite de caracteres para la previsualización en la tabla (Descripción)
+        const TITLE_CHAR_LIMIT = 80; // Límite de caracteres para la previsualización de Título en la tabla
 
-        // HARDCODED COLUMN NAMES (Asumidas de la exportación estándar de Meta)
-        const COL_VIEWS = "Visualizaciones";
-        const COL_REACH = "Alcance";
-        const COL_MESSAGE = "Descripción";
-        const COL_DATE = "Fecha"; // Asumimos 'Fecha'
+        
+        // --- INICIO: LÓGICA FLEXIBLE DE COLUMNAS ---
+        // Listas de nombres posibles (Priorizados)
+        // El script usará el primer nombre que encuentre en el CSV.
+        const POSSIBLE_COL_VIEWS = ["Visualizaciones", "Reproducciones de video", "Video Views", "Views"];
+        const POSSIBLE_COL_REACH = ["Alcance", "Reach", "Personas alcanzadas"];
+        const POSSIBLE_COL_MESSAGE = ["Descripción", "Description", "Mensaje", "Texto de la publicación"];
+        const POSSIBLE_COL_TITLE = ["Título de la publicación", "Title", "Titulo", "Nombre"];
+        
+        // Variables globales para los nombres de columna encontrados
+        let COL_VIEWS, COL_REACH, COL_MESSAGE, COL_TITLE; 
+        // --- FIN: LÓGICA FLEXIBLE DE COLUMNAS ---
+
 
         // =================================================================
         // UTILIDADES Y GESTIÓN DE UI
         // =================================================================
+        
+        function closeModal() {
+            const modal = document.getElementById('error-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
 
         // Muestra un mensaje de estado (éxito, error, info)
         function showStatus(message, type = 'info') {
@@ -152,7 +168,7 @@
                 'warning': 'bg-yellow-100 text-yellow-700 border border-yellow-300'
             };
             
-            // Aplica la cadena de clases de una vez (soluciona el error de DOMTokenList)
+            // Aplica la cadena de clases de una vez
             statusDiv.className = baseClasses + ' ' + classes[type];
             statusDiv.classList.remove('hidden'); 
         }
@@ -161,13 +177,34 @@
         function showModal(title, message) {
             document.getElementById('modal-title').textContent = title;
             document.getElementById('modal-body').textContent = message;
-            document.getElementById('error-modal').classList.remove('hidden');
-            document.getElementById('error-modal').classList.add('flex');
+            const modal = document.getElementById('error-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
         }
 
         // =================================================================
         // LÓGICA DE CARGA Y ANÁLISIS DEL ARCHIVO
         // =================================================================
+
+        /**
+         * Función auxiliar para encontrar el primer nombre de columna que coincida
+         * de una lista de posibilidades.
+         */
+        function findColumnName(headerFields, possibleNames) {
+            // Normaliza los encabezados del CSV (minúsculas, sin espacios extra)
+            const normalizedHeaders = headerFields.map(h => String(h).toLowerCase().trim());
+            // Normaliza los nombres posibles
+            const normalizedPossibleNames = possibleNames.map(n => n.toLowerCase().trim());
+
+            for (const possibleName of normalizedPossibleNames) {
+                const foundIndex = normalizedHeaders.indexOf(possibleName);
+                if (foundIndex !== -1) {
+                    return headerFields[foundIndex]; // Devuelve el nombre original del header
+                }
+            }
+            return undefined; // No se encontró
+        }
+
 
         function isExcelFile(file) {
             // Un chequeo simple basado en la extensión o tipo MIME
@@ -177,9 +214,7 @@
         }
 
         async function analyzeFile(file) {
-            // Solo necesitamos la palabra clave del input del usuario
             const rawKeywords = document.getElementById('keywords').value.trim();
-
             showStatus('Analizando el archivo. Esto puede tardar unos segundos...', 'info');
 
             if (isExcelFile(file)) {
@@ -193,15 +228,22 @@
                 skipEmptyLines: true,
                 dynamicTyping: false,
                 complete: function(results) {
-                    // Verificación de existencia de columnas clave
                     const header = results.meta.fields || [];
-                    if (!header.includes(COL_VIEWS) || !header.includes(COL_REACH) || !header.includes(COL_MESSAGE)) {
+                    
+                    // --- INICIO: Detección dinámica de columnas ---
+                    COL_VIEWS = findColumnName(header, POSSIBLE_COL_VIEWS);
+                    COL_REACH = findColumnName(header, POSSIBLE_COL_REACH);
+                    COL_MESSAGE = findColumnName(header, POSSIBLE_COL_MESSAGE);
+                    COL_TITLE = findColumnName(header, POSSIBLE_COL_TITLE);
+                    // --- FIN: Detección dinámica de columnas ---
+
+                    // Verificación de columnas mínimas requeridas
+                    if (!COL_VIEWS || !COL_REACH || !(COL_MESSAGE || COL_TITLE)) {
                         showModal('Error de Formato', 
-                                  `El CSV debe contener las columnas: "${COL_VIEWS}", "${COL_REACH}" y "${COL_MESSAGE}". Por favor, verifique el archivo de origen.`);
+                                 `El CSV no contiene las columnas mínimas requeridas. Se necesita al menos una columna de Vistas (ej. "Visualizaciones") y una de Alcance (ej. "Alcance"), además de una columna de texto (ej. "Descripción" o "Título").`);
                         return;
                     }
                     
-                    // Pasamos solo los datos y las palabras clave, las columnas son fijas.
                     processData(results.data, rawKeywords); 
                 },
                 error: function(error) {
@@ -220,9 +262,8 @@
             let totalViews = 0;
             let totalReach = 0;
             
-            // Lógica de Filtrado Mejorada (palabras clave no continuas)
+            // Lógica de Filtrado: Divide las palabras clave y busca si TODAS están presentes.
             const hasKeywords = rawKeywords.length > 0;
-            // Dividir el string de palabras clave en un array, eliminando espacios extra
             const keywordsArray = hasKeywords 
                 ? rawKeywords.toLowerCase().split(/\s+/).filter(k => k.length > 0) 
                 : [];
@@ -232,11 +273,15 @@
                     // Si no hay palabras clave, incluimos todas las filas
                     if (!hasKeywords) return true;
                     
-                    const message = row[COL_MESSAGE] ? String(row[COL_MESSAGE]).toLowerCase() : '';
+                    // Si la columna no se encontró (ej. COL_TITLE es undefined), row[COL_TITLE] será undefined.
+                    const message = COL_MESSAGE && row[COL_MESSAGE] ? String(row[COL_MESSAGE]).toLowerCase() : '';
+                    const title = COL_TITLE && row[COL_TITLE] ? String(row[COL_TITLE]).toLowerCase() : '';
                     
-                    // Comprobamos si CADA palabra clave del array está contenida en el mensaje
-                    // Si todas devuelven true, la función every retorna true, y la fila pasa el filtro
-                    return keywordsArray.every(keyword => message.includes(keyword));
+                    // Combinar Título y Descripción en un solo texto para la búsqueda
+                    const searchableText = `${title} ${message}`;
+                    
+                    // LÓGICA "AND": Comprobamos si CADA palabra clave del array está contenida en el texto combinado
+                    return keywordsArray.every(keyword => searchableText.includes(keyword));
                 })
                 .map(row => {
                     // Usar las constantes para acceder a las columnas
@@ -246,15 +291,15 @@
                     totalViews += views;
                     totalReach += reach;
 
-                    // Devolver el objeto limpio para la tabla y exportación
+                    // Devolver el objeto limpio para la tabla y exportación, SIN incluir la Fecha
                     return {
-                        'Descripción': row[COL_MESSAGE] || '',
+                        'Titulo': COL_TITLE ? (row[COL_TITLE] || '') : '',
+                        'Descripción': COL_MESSAGE ? (row[COL_MESSAGE] || '') : '',
                         'Visualizaciones': views,
-                        'Alcance': reach,
-                        'Fecha': row[COL_DATE] || 'N/A' 
+                        'Alcance': reach
                     };
                 })
-                // Ordenar de mayor a menor vista
+                // Ordenar por Visualizaciones (numérico, descendente)
                 .sort((a, b) => b.Visualizaciones - a.Visualizaciones);
 
             // Guardar los datos filtrados y procesados para la exportación
@@ -276,27 +321,34 @@
                 return;
             }
 
-            // Crear la tabla
+            // --- Construcción dinámica de la cabecera de la tabla (SIN FECHA) ---
             let html = '<table>';
-            html += '<thead><tr><th>#</th><th>Visualizaciones</th><th>Alcance</th><th>Fecha</th><th>Descripción (Preview)</th></tr></thead>';
+            html += '<thead><tr><th>#</th>';
+            // Solo muestra las columnas si se encontraron en el CSV
+            if (COL_TITLE) html += '<th>Título</th>';
+            if (COL_VIEWS) html += '<th>Visualizaciones</th>';
+            if (COL_REACH) html += '<th>Alcance</th>';
+            if (COL_MESSAGE) html += '<th>Descripción (Preview)</th>';
+            html += '</tr></thead>';
             html += '<tbody>';
+            // --- Fin construcción cabecera ---
 
             data.forEach((row, index) => {
                 const viewsFormatted = new Intl.NumberFormat('es-ES').format(row.Visualizaciones);
                 const reachFormatted = new Intl.NumberFormat('es-ES').format(row.Alcance);
                 
-                // Limitar el mensaje/descripción a 70 caracteres (ACTUALIZADO)
+                // Limitar el Título a 80 caracteres
+                const titlePreview = row.Titulo.substring(0, TITLE_CHAR_LIMIT) + (row.Titulo.length > TITLE_CHAR_LIMIT ? '...' : '');
+                // Limitar el mensaje/descripción
                 const messagePreview = row.Descripción.substring(0, MESSAGE_CHAR_LIMIT) + (row.Descripción.length > MESSAGE_CHAR_LIMIT ? '...' : '');
 
-                html += `
-                    <tr class="${index === 0 ? 'font-bold bg-yellow-50/50' : ''}">
-                        <td>${index + 1}</td>
-                        <td class="text-blue-700">${viewsFormatted}</td>
-                        <td class="text-purple-700">${reachFormatted}</td>
-                        <td>${row.Fecha}</td>
-                        <td>${messagePreview}</td>
-                    </tr>
-                `;
+                html += `<tr class="${index === 0 ? 'font-bold bg-yellow-50/50' : ''}">`;
+                html += `<td>${index + 1}</td>`;
+                if (COL_TITLE) html += `<td class="font-medium text-gray-800">${titlePreview}</td>`;
+                if (COL_VIEWS) html += `<td class="text-blue-700">${viewsFormatted}</td>`;
+                if (COL_REACH) html += `<td class="text-purple-700">${reachFormatted}</td>`;
+                if (COL_MESSAGE) html += `<td>${messagePreview}</td>`;
+                html += `</tr>`;
             });
 
             html += '</tbody></table>';
@@ -328,7 +380,6 @@
             }
             
             // 1. Convertir el JSON de los datos filtrados a formato CSV
-            // Usa delimitador ; y BOM para compatibilidad con Excel español (corrección anterior)
             const csv = Papa.unparse(filteredData, {
                 quotes: true,
                 delimiter: ";", 
